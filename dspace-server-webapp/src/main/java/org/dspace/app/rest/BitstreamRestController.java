@@ -11,7 +11,10 @@ import static org.dspace.app.rest.utils.ContextUtil.obtainContext;
 import static org.dspace.app.rest.utils.RegexUtils.REGEX_REQUESTMAPPING_IDENTIFIER_AS_UUID;
 import static org.springframework.web.bind.annotation.RequestMethod.PUT;
 
+import java.io.EOFException;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
@@ -45,6 +48,7 @@ import org.dspace.usage.UsageEvent;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.rest.webmvc.ResourceNotFoundException;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpRange;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PostAuthorize;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -207,7 +211,7 @@ public class BitstreamRestController {
 
             // We have all the data we need, close the connection to the database so that it doesn't stay open during
             // download/streaming
-            context.complete();
+            //context.complete();
 
             // Set http headers
             HttpHeadersInitializer httpHeadersInitializer = new HttpHeadersInitializer()
@@ -240,20 +244,106 @@ public class BitstreamRestController {
             // Send the data
             if (httpHeadersInitializer.isValid()) {
                 HttpHeaders httpHeaders = httpHeadersInitializer.initialiseHeaders();
-
+                // HEAD requests do not require an S3 input stream.
                 if (RequestMethod.HEAD.name().equals(request.getMethod())) {
-                    log.debug("HEAD request - no response body");
+                    context.complete();
                     return ResponseEntity.ok().headers(httpHeaders).build();
                 }
+                String rangeHeader = request.getHeader(HttpHeaders.RANGE);
+                // Native range retrieval for supported assetstores.
+                if (RequestMethod.GET.name().equals(request.getMethod())
+                    && !authorizedByAccessToken
+                    && !Boolean.TRUE.equals(citationEnabledForBitstream)
+                    && StringUtils.isNotBlank(rangeHeader)
+                    && request.getHeader(HttpHeaders.IF_RANGE) == null
+                    && bitstreamService.supportsRange(bit)) {
 
+                    List<HttpRange> ranges;
+                    try {
+                        ranges = HttpRange.parseRanges(rangeHeader);
+                    } catch (IllegalArgumentException e) {
+                        context.complete();
+                        return ResponseEntity.status(416).header(HttpHeaders.CONTENT_RANGE, "bytes */" + filesize)
+                                             .build();
+                    }
+                    // Optimize single-range requests only.
+                    if (ranges.size() == 1) {
+                        long start;
+                        long end;
+                        try {
+                            if (filesize <= 0) {
+                                throw new IllegalArgumentException("Empty bitstream");
+                            }
+                            HttpRange range = ranges.get(0);
+                            start = range.getRangeStart(filesize);
+                            end = range.getRangeEnd(filesize);
+                            if (start < 0 || start >= filesize || end < start || end >= filesize) {
+                                throw new IllegalArgumentException("Invalid byte range");
+                            }
+                        } catch (IllegalArgumentException e) {
+                            context.complete();
+                            return ResponseEntity.status(416).header(HttpHeaders.CONTENT_RANGE, "bytes */" + filesize)
+                                                 .build();
+                        }
+                        long length = end - start + 1;
+                        sendNativeRange(context, bit, start, length, filesize, httpHeaders, response);
+                        return null;
+                    }
+                }
+                // Existing DSpace download mechanism.
+                context.complete();
                 return ResponseEntity.ok().headers(httpHeaders).body(bitstreamResource);
             }
+            context.complete();
 
         } catch (ClientAbortException ex) {
             log.debug("Client aborted the request before the download was completed. " +
                           "Client is probably switching to a Range request.", ex);
         }
         return null;
+    }
+
+    /**
+     * Stream a byte range directly from a range-aware assetstore.
+     */
+    private void sendNativeRange(Context context, Bitstream bitstream, long offset, long length, long totalSize,
+                                 HttpHeaders headers, HttpServletResponse response)
+        throws IOException, SQLException, AuthorizeException {
+
+        long end = offset + length - 1;
+        log.info("Native range retrieval: bitstream={}, " + "offset={}, length={}, totalSize={}", bitstream.getID(),
+                  offset, length, totalSize);
+
+        try (InputStream input = bitstreamService.retrieveRange(
+            context, bitstream, offset, length)) {
+            // Release the database connection before streaming.
+            context.complete();
+            headers.forEach((name, values) -> {
+                if (!HttpHeaders.CONTENT_LENGTH.equalsIgnoreCase(name) &&
+                    !HttpHeaders.CONTENT_RANGE.equalsIgnoreCase(name)) {
+                    values.forEach(value -> response.addHeader(name, value));
+                }
+            });
+
+            response.setStatus(HttpServletResponse.SC_PARTIAL_CONTENT);
+            response.setHeader(HttpHeaders.CONTENT_RANGE, "bytes " + offset + "-" + end + "/" + totalSize);
+            response.setContentLengthLong(length);
+            OutputStream output = response.getOutputStream();
+            byte[] buffer = new byte[BUFFER_SIZE];
+            long remaining = length;
+            while (remaining > 0) {
+                int bytesToRead = (int) Math.min(buffer.length, remaining);
+
+                int bytesRead = input.read(buffer, 0, bytesToRead);
+
+                if (bytesRead == -1) {
+                    throw new EOFException("Unexpected end of S3 range stream");
+                }
+                output.write(buffer, 0, bytesRead);
+                remaining -= bytesRead;
+            }
+            output.flush();
+        }
     }
 
     /**

@@ -126,6 +126,9 @@ public interface BitstreamStorageService {
     public InputStream retrieve(Context context, Bitstream bitstream)
         throws SQLException, IOException;
 
+    public InputStream retrieveRange(Context context, Bitstream bitstream, long offset, long length) throws IOException;
+
+    boolean supportsRange(Bitstream bitstream) throws IOException;
     /**
      * Clean up the bitstream storage area. This method deletes any bitstreams
      * which are more than 1 hour old and marked deleted. The deletions cannot

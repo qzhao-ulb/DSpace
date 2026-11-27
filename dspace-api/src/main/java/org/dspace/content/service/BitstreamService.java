@@ -181,6 +181,19 @@ public interface BitstreamService extends DSpaceObjectService<Bitstream>, DSpace
         throws IOException, SQLException, AuthorizeException;
 
     /**
+     * Retrieve a byte range of a bitstream.
+     * The caller is responsible for closing the stream.
+     */
+    InputStream retrieveRange(Context context, Bitstream bitstream, long offset, long length)
+        throws IOException, SQLException, AuthorizeException;
+
+    /**
+     * Check whether the underlying assetstore supports
+     * native byte range retrieval.
+     */
+    boolean supportsRange(Bitstream bitstream) throws IOException;
+
+    /**
      * Determine if this bitstream is registered (available elsewhere on
      * filesystem than in assetstore). More about registered items:
      * https://wiki.lyrasis.org/display/DSDOC3x/Registering+(not+Importing)+Bitstreams+via+Simple+Archive+Format

@@ -65,7 +65,7 @@ import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
  * @author Mark Patton
  */
 
-public class S3BitStoreService extends BaseBitStoreService {
+public class S3BitStoreService extends BaseBitStoreService implements RangeReadableBitStore {
     protected static final String DEFAULT_BUCKET_PREFIX = "dspace-asset-";
     // Prefix indicating a registered bitstream
     protected final String REGISTERED_FLAG = "-R";
@@ -357,6 +357,28 @@ public class S3BitStoreService extends BaseBitStoreService {
         }
     }
 
+    @Override
+    public InputStream getRange(Bitstream bitstream, long offset, long length) throws IOException {
+
+        long totalSize = bitstream.getSizeBytes();
+        if (offset < 0 || length <= 0 || offset >= totalSize || length > totalSize - offset) {
+            throw new IllegalArgumentException("Invalid bitstream range");
+        }
+        long end = offset + length - 1;
+        String key = getFullKey(bitstream.getInternalId());
+        if (isRegisteredBitstream(key)) {
+            key = key.substring(REGISTERED_FLAG.length());
+        }
+        final String objectKey = key;
+        final String range = "bytes=" + offset + "-" + end;
+        log.debug("Native S3 GET: bitstream={}, range={}", bitstream.getID(), range);
+        try {
+            return s3AsyncClient.getObject(r -> r.bucket(bucketName).key(objectKey).range(range),
+                                           AsyncResponseTransformer.toBlockingInputStream()).join();
+        } catch (CompletionException e) {
+            throw new IOException(e.getCause());
+        }
+    }
     /**
      * Store a stream of bits.
      *
