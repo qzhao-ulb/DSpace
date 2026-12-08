@@ -357,6 +357,18 @@ public class S3BitStoreService extends BaseBitStoreService implements RangeReada
         }
     }
 
+    /**
+     * Retrieve a byte range of a bitstream from S3 using a ranged GET request
+     * ({@code Range: bytes=offset-end}), so that only the requested bytes are
+     * transferred from the object store. Registered bitstreams are supported.
+     *
+     * @param bitstream the bitstream to read from
+     * @param offset    zero-based position of the first byte to return
+     * @param length    number of bytes to return, starting at {@code offset}
+     * @return an input stream containing exactly the requested bytes
+     * @throws IOException              if the S3 request fails
+     * @throws IllegalArgumentException if the requested range lies outside the bitstream
+     */
     @Override
     public InputStream getRange(Bitstream bitstream, long offset, long length) throws IOException {
 
@@ -379,6 +391,7 @@ public class S3BitStoreService extends BaseBitStoreService implements RangeReada
             throw new IOException(e.getCause());
         }
     }
+
     /**
      * Store a stream of bits.
      *

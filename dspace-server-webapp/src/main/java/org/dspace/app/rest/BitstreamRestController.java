@@ -193,6 +193,9 @@ public class BitstreamRestController {
             // Generate a special bitstream resource stream depending on whether we are accessing by token
             // or eperson / group access
             org.dspace.app.rest.utils.BitstreamResource bitstreamResource;
+            // Check configuration to determine if authors can bypass authorization for restricted bitstreams
+            boolean skipAuth = configurationService.getBooleanProperty(
+                    "core.authorization.bitstream.author.bypass-restrictions", false);
             if (authorizedByAccessToken) {
                 // Get input stream using temporary privileged context
                 bitstreamResource = new org.dspace.app.rest.utils.BitstreamResourceAccessByToken(name, uuid,
@@ -200,18 +203,15 @@ public class BitstreamRestController {
                                 context.getSpecialGroupUuids(), citationEnabledForBitstream, accessToken);
             } else {
                 // Get input stream using default user/group authorization
-                // Check configuration to determine if authors can bypass authorization for restricted bitstreams
-                boolean skipAuth = configurationService.getBooleanProperty(
-                        "core.authorization.bitstream.author.bypass-restrictions", false);
                 bitstreamResource =
                         new org.dspace.app.rest.utils.BitstreamResource(name, uuid,
                                 currentUser != null ? currentUser.getID() : null,
                                 context.getSpecialGroupUuids(), citationEnabledForBitstream, skipAuth);
             }
 
-            // We have all the data we need, close the connection to the database so that it doesn't stay open during
-            // download/streaming
-            //context.complete();
+            // The database connection is still needed below to check whether the assetstore supports native
+            // range retrieval. Each branch below completes the context before the data is streamed, so that the
+            // connection doesn't stay open during download/streaming.
 
             // Set http headers
             HttpHeadersInitializer httpHeadersInitializer = new HttpHeadersInitializer()
@@ -246,13 +246,17 @@ public class BitstreamRestController {
                 HttpHeaders httpHeaders = httpHeadersInitializer.initialiseHeaders();
                 // HEAD requests do not require an S3 input stream.
                 if (RequestMethod.HEAD.name().equals(request.getMethod())) {
+                    log.debug("HEAD request - no response body");
                     context.complete();
                     return ResponseEntity.ok().headers(httpHeaders).build();
                 }
                 String rangeHeader = request.getHeader(HttpHeaders.RANGE);
-                // Native range retrieval for supported assetstores.
+                // Native range retrieval for supported assetstores. Requests authorized by access token, with
+                // citation cover page or with the author bypass enabled keep using the default mechanism below,
+                // because native range retrieval always performs a regular READ authorization check.
                 if (RequestMethod.GET.name().equals(request.getMethod())
                     && !authorizedByAccessToken
+                    && !skipAuth
                     && !Boolean.TRUE.equals(citationEnabledForBitstream)
                     && StringUtils.isNotBlank(rangeHeader)
                     && request.getHeader(HttpHeaders.IF_RANGE) == null
@@ -304,20 +308,41 @@ public class BitstreamRestController {
     }
 
     /**
-     * Stream a byte range directly from a range-aware assetstore.
+     * Stream a single byte range directly from a range-aware assetstore
+     * (see {@link org.dspace.storage.bitstore.RangeReadableBitStore}) as a
+     * {@code 206 Partial Content} response. The context is always completed by this method,
+     * so that the database connection is released before the data is streamed to the client.
+     *
+     * @param context   DSpace context, completed by this method
+     * @param bitstream the bitstream to stream
+     * @param offset    zero-based position of the first byte to send
+     * @param length    number of bytes to send
+     * @param totalSize total size of the bitstream in bytes, used for the {@code Content-Range} header
+     * @param headers   response headers prepared for the download; {@code Content-Length} and
+     *                  {@code Content-Range} are replaced by range specific values
+     * @param response  the HTTP response to write to
+     * @throws IOException        if reading from the assetstore or writing the response fails,
+     *                            including a premature end of the range stream
+     * @throws SQLException       if database error
+     * @throws AuthorizeException if the current user is not allowed to READ the bitstream
      */
     private void sendNativeRange(Context context, Bitstream bitstream, long offset, long length, long totalSize,
                                  HttpHeaders headers, HttpServletResponse response)
         throws IOException, SQLException, AuthorizeException {
 
         long end = offset + length - 1;
-        log.info("Native range retrieval: bitstream={}, " + "offset={}, length={}, totalSize={}", bitstream.getID(),
+        log.debug("Native range retrieval: bitstream={}, offset={}, length={}, totalSize={}", bitstream.getID(),
                   offset, length, totalSize);
 
-        try (InputStream input = bitstreamService.retrieveRange(
-            context, bitstream, offset, length)) {
-            // Release the database connection before streaming.
+        InputStream rangeStream;
+        try {
+            rangeStream = bitstreamService.retrieveRange(context, bitstream, offset, length);
+        } finally {
+            // Release the database connection before streaming, also if the retrieval failed.
             context.complete();
+        }
+
+        try (InputStream input = rangeStream) {
             headers.forEach((name, values) -> {
                 if (!HttpHeaders.CONTENT_LENGTH.equalsIgnoreCase(name) &&
                     !HttpHeaders.CONTENT_RANGE.equalsIgnoreCase(name)) {
