@@ -344,7 +344,11 @@ public class BitstreamRestController {
 
         try (InputStream input = rangeStream) {
             headers.forEach((name, values) -> {
-                if (!HttpHeaders.CONTENT_LENGTH.equalsIgnoreCase(name) &&
+                if (HttpHeaders.ETAG.equalsIgnoreCase(name)) {
+                    // The response is written directly, so the ETag has to be quoted here, in the same
+                    // way Spring does it for the default download mechanism (RFC 9110, section 8.8.3)
+                    values.forEach(value -> response.addHeader(name, quoteETag(value)));
+                } else if (!HttpHeaders.CONTENT_LENGTH.equalsIgnoreCase(name) &&
                     !HttpHeaders.CONTENT_RANGE.equalsIgnoreCase(name)) {
                     values.forEach(value -> response.addHeader(name, value));
                 }
@@ -369,6 +373,19 @@ public class BitstreamRestController {
             }
             output.flush();
         }
+    }
+
+    /**
+     * Quote an entity tag, unless it is already quoted (strong or weak entity tag).
+     *
+     * @param etag the entity tag, e.g. the checksum of the bitstream
+     * @return the quoted entity tag, e.g. {@code "781e5e245d69b566979b86e28d23f2c7"}
+     */
+    private static String quoteETag(String etag) {
+        if (etag.startsWith("\"") || etag.startsWith("W/\"")) {
+            return etag;
+        }
+        return "\"" + etag + "\"";
     }
 
     /**
