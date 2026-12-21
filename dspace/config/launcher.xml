@@ -69,6 +69,13 @@
         </step>
     </command>
     <command>
+        <name>doi-organiser-filtered</name>
+        <description>Update DOI metadata online, only for DOIs whose item passes a filter of item-filters.xml</description>
+        <step>
+            <class>org.dspace.identifier.doi.FilteredDOIOrganiser</class>
+        </step>
+    </command>
+    <command>
         <name>dsprop</name>
         <description>View a DSpace property from dspace.cfg</description>
         <step>

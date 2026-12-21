@@ -344,6 +344,52 @@
         </property>
     </bean>
 
+    <!-- PROJECT CUSTOMISATION: filtered DOI update (dspace doi-organiser-filtered)
+         The conditions below are implemented in the additions module. They look at the row of the doi table:
+         while doi-organiser-filtered evaluates a filter, exactly the DOI row being processed is evaluated.
+         Elsewhere, the item's DOI row that is not DELETED is used. -->
+
+    <!-- The DOI row has one of the given statuses. Names as in DOIIdentifierProvider
+         (TO_BE_REGISTERED, IS_REGISTERED, UPDATE_REGISTERED, UPDATE_BEFORE_REGISTRATION, UPDATE_RESERVED, ...) -->
+    <bean id="doi-status-update-registered_condition"
+          class="org.dspace.content.logic.condition.DOIStatusCondition">
+        <property name="parameters">
+            <map>
+                <entry key="statuses">
+                    <list>
+                        <value>UPDATE_REGISTERED</value>
+                    </list>
+                </entry>
+            </map>
+        </property>
+    </bean>
+
+    <!-- The DOI row belongs to the prefix configured in local.cfg (identifier.doi.prefix) -->
+    <bean id="doi-has-configured-prefix_condition"
+          class="org.dspace.content.logic.condition.DOIPrefixCondition">
+        <property name="parameters">
+            <map>
+                <entry key="prefix" value="${identifier.doi.prefix}" />
+            </map>
+        </property>
+    </bean>
+
+    <!-- Filter used by "dspace doi-organiser-filtered" (property doi-organiser.filtered.update.filter).
+         Only the DOIs whose item passes this filter get their metadata updated at the registration agency.
+         Add or remove conditions here to change the preconditions, e.g. <ref bean="is-archived_condition"/>. -->
+    <bean id="doi-update_filter" class="org.dspace.content.logic.DefaultFilter">
+        <property name="statement">
+            <bean class="org.dspace.content.logic.operator.And">
+                <property name="statements">
+                    <list>
+                        <ref bean="doi-status-update-registered_condition"/>
+                        <ref bean="doi-has-configured-prefix_condition"/>
+                    </list>
+                </property>
+            </bean>
+        </property>
+    </bean>
+
     <util:map id="ldnItemFilters" key-type="java.lang.String"
               value-type="org.dspace.content.logic.LogicalStatement">
      	<entry key="item-is-public_condition" value-ref="item-is-public_condition"/>
