@@ -32,7 +32,7 @@ import org.junit.After;
 import org.junit.Test;
 
 /**
- * Tests {@link DOIStatusCondition} and {@link DOIPrefixCondition}.
+ * Tests {@link DOIStatusCondition}.
  */
 public class DOIConditionsTest {
 
@@ -46,13 +46,6 @@ public class DOIConditionsTest {
     private static DOIStatusCondition statusCondition(Object statuses, DOIService doiService) {
         DOIStatusCondition condition = new DOIStatusCondition();
         condition.setParameters(Map.of(DOIStatusCondition.PARAM_STATUSES, statuses));
-        condition.setDOIService(doiService);
-        return condition;
-    }
-
-    private static DOIPrefixCondition prefixCondition(String prefix, DOIService doiService) {
-        DOIPrefixCondition condition = new DOIPrefixCondition();
-        condition.setParameters(Map.of(DOIPrefixCondition.PARAM_PREFIX, prefix));
         condition.setDOIService(doiService);
         return condition;
     }
@@ -82,8 +75,6 @@ public class DOIConditionsTest {
 
         assertFalse(statusCondition(List.of("UPDATE_REGISTERED"), doiService).getResult(context, item));
         assertTrue(statusCondition(List.of("IS_REGISTERED"), doiService).getResult(context, item));
-        assertTrue(prefixCondition("10.2222", doiService).getResult(context, item));
-        assertFalse(prefixCondition("10.1111", doiService).getResult(context, item));
     }
 
     @Test
@@ -97,7 +88,6 @@ public class DOIConditionsTest {
         DOIUnderEvaluation.set(doi("10.1111/old/1", DOIIdentifierProvider.IS_REGISTERED, otherItem));
 
         assertTrue(statusCondition(List.of("UPDATE_REGISTERED"), doiService).getResult(context, item));
-        assertTrue(prefixCondition("10.2222", doiService).getResult(context, item));
     }
 
     @Test
@@ -105,20 +95,5 @@ public class DOIConditionsTest {
         DOIService doiService = mock(DOIService.class);
         Item item = item();
         assertFalse(statusCondition(List.of("UPDATE_REGISTERED"), doiService).getResult(context, item));
-        assertFalse(prefixCondition("10.2222", doiService).getResult(context, item));
-    }
-
-    @Test
-    public void prefixIsMatchedCaseInsensitivelyAndAsAWholePrefix() {
-        Item item = item();
-        DOIService doiService = mock(DOIService.class);
-        DOIPrefixCondition condition = prefixCondition("10.5555/", doiService);
-
-        DOIUnderEvaluation.set(doi("10.5555/DSpace/1", DOIIdentifierProvider.UPDATE_REGISTERED, item));
-        assertTrue(condition.getResult(context, item));
-
-        DOI longerPrefix = doi("10.55551/dspace/1", DOIIdentifierProvider.UPDATE_REGISTERED, item);
-        DOIUnderEvaluation.set(longerPrefix);
-        assertFalse("10.5555 must not match 10.55551", condition.getResult(context, item));
     }
 }

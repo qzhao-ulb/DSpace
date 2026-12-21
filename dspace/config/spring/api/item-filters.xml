@@ -345,7 +345,7 @@
     </bean>
 
     <!-- PROJECT CUSTOMISATION: filtered DOI update (dspace doi-organiser-filtered)
-         The conditions below are implemented in the additions module. They look at the row of the doi table:
+         DOIStatusCondition is implemented in the additions module. It looks at the row of the doi table:
          while doi-organiser-filtered evaluates a filter, exactly the DOI row being processed is evaluated.
          Elsewhere, the item's DOI row that is not DELETED is used. -->
 
@@ -364,12 +364,17 @@
         </property>
     </bean>
 
-    <!-- The DOI row belongs to the prefix configured in local.cfg (identifier.doi.prefix) -->
-    <bean id="doi-has-configured-prefix_condition"
-          class="org.dspace.content.logic.condition.DOIPrefixCondition">
+    <!-- The item has a DOI with the prefix configured in local.cfg (identifier.doi.prefix) in dc.identifier.uri,
+         where DSpace stores the DOI as https://doi.org/<prefix>/<suffix>.
+         Note: this looks at the item's metadata, not at the DOI row being processed. If an item has a DOI with
+         the old and one with the new prefix, its old DOI row passes this condition, too.
+         The pattern is a regular expression: adapt it if identifier.doi.resolver is not https://doi.org. -->
+    <bean id="doi-uri-has-configured-prefix_condition"
+          class="org.dspace.content.logic.condition.MetadataValueMatchCondition">
         <property name="parameters">
             <map>
-                <entry key="prefix" value="${identifier.doi.prefix}" />
+                <entry key="field" value="dc.identifier.uri" />
+                <entry key="pattern" value="^https?://(dx\.)?doi\.org/${identifier.doi.prefix}/" />
             </map>
         </property>
     </bean>
@@ -383,7 +388,7 @@
                 <property name="statements">
                     <list>
                         <ref bean="doi-status-update-registered_condition"/>
-                        <ref bean="doi-has-configured-prefix_condition"/>
+                        <ref bean="doi-uri-has-configured-prefix_condition"/>
                     </list>
                 </property>
             </bean>

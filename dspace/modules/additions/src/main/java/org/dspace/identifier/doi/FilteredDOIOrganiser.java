@@ -38,9 +38,9 @@ import org.dspace.utils.DSpace;
  * <p>All DOI rows queued for an update ({@code UPDATE_BEFORE_REGISTRATION}, {@code UPDATE_RESERVED},
  * {@code UPDATE_REGISTERED}) are candidates. Which of them are really updated is decided by the
  * filter only, e.g. by combining
- * {@link org.dspace.content.logic.condition.DOIStatusCondition} and
- * {@link org.dspace.content.logic.condition.DOIPrefixCondition} with any other item
- * condition. While the filter runs, the processed DOI row is available through
+ * {@link org.dspace.content.logic.condition.DOIStatusCondition} with a
+ * {@link org.dspace.content.logic.condition.MetadataValueMatchCondition} on the DOI prefix and any
+ * other item condition. While the filter runs, the processed DOI row is available through
  * {@link DOIUnderEvaluation}, so that DOI conditions evaluate that row even if the item has several.
  *
  * <p>The update itself is done by {@link DOIOrganiser#update(DOI)} of DSpace, so status changes,

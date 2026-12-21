@@ -15,6 +15,7 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -26,11 +27,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import org.dspace.content.Item;
+import org.dspace.content.MetadataValue;
 import org.dspace.content.logic.DefaultFilter;
 import org.dspace.content.logic.LogicalStatement;
-import org.dspace.content.logic.condition.DOIPrefixCondition;
 import org.dspace.content.logic.condition.DOIStatusCondition;
+import org.dspace.content.logic.condition.MetadataValueMatchCondition;
 import org.dspace.content.logic.operator.And;
+import org.dspace.content.service.ItemService;
 import org.dspace.core.Context;
 import org.dspace.identifier.DOI;
 import org.dspace.identifier.DOIIdentifierProvider;
@@ -40,7 +44,7 @@ import org.junit.Test;
 
 /**
  * Tests {@link FilteredDOIOrganiser} against an in-memory doi table, with the filter of
- * item-filters.xml: status UPDATE_REGISTERED and the current prefix.
+ * item-filters.xml: status UPDATE_REGISTERED and a DOI with the current prefix in dc.identifier.uri.
  */
 public class FilteredDOIOrganiserTest {
 
@@ -74,9 +78,26 @@ public class FilteredDOIOrganiserTest {
         DOIStatusCondition status = new DOIStatusCondition();
         status.setParameters(Map.of(DOIStatusCondition.PARAM_STATUSES, List.of("UPDATE_REGISTERED")));
         status.setDOIService(doiService);
-        DOIPrefixCondition prefix = new DOIPrefixCondition();
-        prefix.setParameters(Map.of(DOIPrefixCondition.PARAM_PREFIX, NEW_PREFIX));
-        prefix.setDOIService(doiService);
+        // dc.identifier.uri of each item: the DOI of its row, as DOIIdentifierProvider writes it.
+        ItemService itemService = mock(ItemService.class);
+        when(itemService.getMetadata(any(), eq("dc"), eq("identifier"), eq("uri"), eq(Item.ANY)))
+            .thenAnswer(invocation -> {
+                Item item = invocation.getArgument(0);
+                List<MetadataValue> values = new ArrayList<>();
+                for (DOI doi : table) {
+                    if (doi.getDSpaceObject() == item) {
+                        MetadataValue value = mock(MetadataValue.class);
+                        when(value.getValue()).thenReturn("https://doi.org/" + doi.getDoi());
+                        values.add(value);
+                    }
+                }
+                return values;
+            });
+        // Same parameters as doi-uri-has-configured-prefix_condition in item-filters.xml.
+        MetadataValueMatchCondition prefix = new MetadataValueMatchCondition();
+        prefix.setParameters(Map.of("field", "dc.identifier.uri",
+                                    "pattern", "^https?://(dx\\.)?doi\\.org/" + NEW_PREFIX + "/"));
+        prefix.setItemService(itemService);
         And and = new And();
         and.setStatements(List.<LogicalStatement>of(status, prefix));
         filter = new DefaultFilter();
@@ -166,6 +187,22 @@ public class FilteredDOIOrganiserTest {
         assertEquals(List.of(first.getDoi(), second.getDoi()), updated);
         assertEquals(1, result.updated);
         assertEquals(1, result.failed);
+    }
+
+    /**
+     * Known limitation of checking the prefix in the item's metadata: if an item has a DOI with the
+     * old and one with the new prefix, both DOI rows pass the filter.
+     */
+    @Test
+    public void oldDOIOfAnItemThatAlsoHasANewDOIPassesTheFilter() {
+        DOI newDOI = add(NEW_PREFIX, 1, DOIIdentifierProvider.IS_REGISTERED);
+        DOI oldDOI = doi(OLD_PREFIX + "/dspace/1", DOIIdentifierProvider.UPDATE_REGISTERED,
+                         (Item) newDOI.getDSpaceObject());
+        table.add(oldDOI);
+
+        organiser().process(simulatedUpdate(List.of()), 10);
+
+        assertEquals(List.of(oldDOI.getDoi()), updated);
     }
 
     @Test
